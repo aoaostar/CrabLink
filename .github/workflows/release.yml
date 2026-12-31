@@ -133,10 +133,9 @@ jobs:
           $lines | Out-File -FilePath release-assets/sha256sums.txt -Encoding utf8
 
       - name: Upload portable executable and checksums to the same GitHub Release
-        uses: softprops/action-gh-release@v2
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          files: |
-            release-assets/*
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = Get-ChildItem "release-assets/*" | ForEach-Object { $_.FullName }
+          gh release upload "$env:RELEASE_TAG" $assets --clobber
