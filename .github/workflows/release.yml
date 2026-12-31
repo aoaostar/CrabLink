@@ -109,7 +109,7 @@ jobs:
         shell: pwsh
         run: |
           pnpm build
-          pnpm exec tauri build --ci --no-bundle -c '{"build":{"beforeBuildCommand":""}}'
+          pnpm exec tauri build --ci --no-bundle -c '{\"build\":{\"beforeBuildCommand\":\"\"}}'
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
           Copy-Item "src-tauri/target/release/crablink-desktop.exe" "release-assets/CrabLink_${env:VERSION}_x64-portable.exe" -Force
 
