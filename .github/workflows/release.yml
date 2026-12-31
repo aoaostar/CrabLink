@@ -16,6 +16,11 @@ on:
         description: '发布版本号（不带 v 前缀，例如 0.2.0）'
         required: true
         type: string
+      portable_only:
+        description: '仅重新构建并上传便携版（跳过 NSIS 安装版）'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -89,6 +94,7 @@ jobs:
 
       # 构建 NSIS 安装包，并由 tauri-action 上传安装包、签名与 updater 检查更新所需的 latest.json
       - name: Build and upload NSIS installer + latest.json
+        if: github.event_name != 'workflow_dispatch' || !inputs.portable_only
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -132,6 +138,5 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          make_latest: true
           files: |
             release-assets/*
