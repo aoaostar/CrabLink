@@ -64,7 +64,7 @@ jobs:
             exit 1
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          node <<'EOF'
+          VERSION="$VERSION" node <<'EOF'
           const fs = require('fs');
           const v = process.env.VERSION;
           const pkgPath = 'package.json';
