@@ -94,7 +94,7 @@ jobs:
 
       # 构建 NSIS 安装包，并由 tauri-action 上传安装包、签名与 updater 检查更新所需的 latest.json
       - name: Build and upload NSIS installer + latest.json
-        if: github.event_name != 'workflow_dispatch' || !inputs.portable_only
+        if: (github.event_name != 'workflow_dispatch' || !inputs.portable_only) && !contains(github.event.head_commit.message, '[portable-only]')
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
