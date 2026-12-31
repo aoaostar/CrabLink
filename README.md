@@ -10,23 +10,28 @@
 
 > 截图中使用的是示例数据；主机地址与登录账号均已做像素马赛克遮挡处理。
 
-### 主界面（明亮模式）
-
-搜索、常用标签快捷筛选、批量选择一目了然，底部显示本地服务状态与常用操作提示。
-
-![CrabLink 主界面 - 明亮模式](docs/images/main-light.png)
-
-### 主界面（深色模式）
-
-夜间办公更护眼，点击右上角月亮/太阳图标切换，支持平滑过渡动画。
-
-![CrabLink 主界面 - 深色模式](docs/images/main-dark.png)
-
-### 编辑连接
-
-支持自定义端口、标签分类、保存密码（加密保存在本机）、复制已有连接以及自定义显示与分辨率选项。
-
-![编辑 RDP 连接](docs/images/connection-editor.png)
+<table>
+  <tr>
+    <td width="50%" valign="top" align="center">
+      <strong>主界面（明亮模式）</strong><br /><br />
+      <img src="docs/images/main-light.png" alt="CrabLink 主界面 - 明亮模式" width="100%" />
+    </td>
+    <td width="50%" valign="top" align="center">
+      <strong>主界面（深色模式）</strong><br /><br />
+      <img src="docs/images/main-dark.png" alt="CrabLink 主界面 - 深色模式" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top" align="center">
+      <strong>编辑 RDP 连接</strong><br /><br />
+      <img src="docs/images/connection-editor.png" alt="编辑 RDP 连接" width="100%" />
+    </td>
+    <td width="50%" valign="top" align="center">
+      <strong>偏好设置（深色模式）</strong><br /><br />
+      <img src="docs/images/preferences.png" alt="CrabLink 偏好设置" width="100%" />
+    </td>
+  </tr>
+</table>
 
 ## 功能亮点
 
@@ -63,23 +68,6 @@
 3. **独立窗口与合并**：右键某一行选择「独立窗口」可为它单独弹一个窗口；「在主窗口连接」则在主窗口中打开。拖动窗口顶部的标签即可拆分或合并会话。
 4. **整理标签**：在标签上右键可以固定到顶部或按标签筛选；顶部「+」可新增固定标签。勾选左侧复选框还能进行批量连接或批量修改标签。
 5. **调整偏好**：点击右上角「设置」→「偏好设置」，可以调整「默认在独立窗口打开连接」「关闭主窗口时」「后台自动检查更新」等选项；「设置 → 检查更新」可随时手动检查新版本。
-
-## 数据与隐私
-
-- **纯本地存储**：所有连接配置和数据库文件都保存在你本机的应用数据目录（`%APPDATA%\com.crablink.desktop`）中。
-- **无云端账号**：CrabLink 不需要注册账号，不会把连接列表或密码同步到任何第三方服务器。
-- **卸载与迁移**：更换电脑前备份上述应用数据目录即可带走配置；卸载软件前如需清理本地配置，可手动删除该目录。
-
-## 常见问题
-
-**1. 提示连不上远程主机怎么办？**
-请先确认：对方电脑已开启「远程桌面」；你的电脑和它在同一网络或已连接 VPN/内网；防火墙放行了 RDP 端口（默认 3389）；账号密码正确（域账号可尝试 `域名\用户名` 格式）。
-
-**2. 点了关闭按钮，软件不见了但没退出？**
-可能设置了最小化到托盘。请看屏幕右下角任务栏托盘区（点击向上的小箭头展开），找到 CrabLink 图标，点击恢复窗口，或右键选择「退出」。也可以在「设置 → 偏好设置 → 关闭主窗口时」里改成每次询问或直接退出。
-
-**3. 软件内提示没有新版本，但 Releases 页面已经有新版了？**
-应用内更新依赖 GitHub Releases 上的更新信息；若网络访问 GitHub 不稳定或仓库为私有状态，直接到 [Releases 页面](https://github.com/aoaostar/CrabLink/releases) 下载最新安装版覆盖安装即可，覆盖安装不会删除已保存的连接。
 
 ## License
 
