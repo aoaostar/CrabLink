@@ -1,0 +1,137 @@
+name: Release
+
+# 触发方式：
+#   1. 推送 tag：git tag v0.2.0 && git push origin v0.2.0
+#   2. GitHub Actions 页面手动 Run workflow 并填写版本号（如 0.2.0）
+# 需要在仓库 Settings -> Secrets and variables -> Actions 中配置：
+#   TAURI_SIGNING_PRIVATE_KEY          updater 签名私钥内容（不可丢失）
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD 可选，私钥密码（生成时为空密码则留空或不配置）
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '发布版本号（不带 v 前缀，例如 0.2.0）'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || format('v{0}', github.event.inputs.version) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.31.0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Sync version into package.json / Cargo.toml / tauri.conf.json
+        shell: bash
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          if [ -z "$VERSION" ] || [ "$VERSION" = "v" ]; then
+            echo "Invalid release version from tag: $RELEASE_TAG" >&2
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          node <<'EOF'
+          const fs = require('fs');
+          const v = process.env.VERSION;
+          const pkgPath = 'package.json';
+          const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+          pkg.version = v;
+          fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
+
+          const cargoPath = 'src-tauri/Cargo.toml';
+          const toml = fs.readFileSync(cargoPath, 'utf8')
+            .replace(/^version\s*=\s*"[^"]+"/m, `version = "${v}"`);
+          fs.writeFileSync(cargoPath, toml);
+
+          const tauriPath = 'src-tauri/tauri.conf.json';
+          const conf = JSON.parse(fs.readFileSync(tauriPath, 'utf8'));
+          conf.version = v;
+          fs.writeFileSync(tauriPath, JSON.stringify(conf, null, 2) + '\n');
+          console.log('Synced version to', v);
+          EOF
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 构建 NSIS 安装包，并由 tauri-action 上传安装包、签名与 updater 检查更新所需的 latest.json
+      - name: Build and upload NSIS installer + latest.json
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: .
+          tagName: ${{ env.RELEASE_TAG }}
+          releaseName: CrabLink ${{ env.VERSION }}
+          releaseBody: 下载说明：`CrabLink_*_x64-setup.exe` 为安装版（支持应用内自动更新），`CrabLink_*_x64-portable.exe` 为单文件免安装版。
+          releaseDraft: false
+          prerelease: false
+          args: --bundles nsis
+          includeUpdaterJson: true
+
+      # 同一 tag 下再编译单文件免安装绿色版（内嵌前端，不依赖外部 dev server）
+      - name: Build portable single-file executable
+        shell: pwsh
+        run: |
+          pnpm build
+          pnpm exec tauri build --ci --no-bundle -c '{"build":{"beforeBuildCommand":""}}'
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item "src-tauri/target/release/crablink-desktop.exe" "release-assets/CrabLink_${env:VERSION}_x64-portable.exe" -Force
+
+      - name: Generate SHA256 checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          $files = @()
+          $files += Get-ChildItem "release-assets/CrabLink_*_x64-portable.exe"
+          $files += Get-ChildItem "src-tauri/target/release/bundle/nsis/CrabLink_*_x64-setup.exe" -ErrorAction SilentlyContinue
+          $lines = foreach ($f in $files) {
+            $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($f.Name)"
+          }
+          $lines | Out-File -FilePath release-assets/sha256sums.txt -Encoding utf8
+
+      - name: Upload portable executable and checksums to the same GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          make_latest: true
+          files: |
+            release-assets/*

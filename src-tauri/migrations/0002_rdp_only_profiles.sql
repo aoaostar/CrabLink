@@ -1,0 +1,9 @@
+ALTER TABLE connections ADD COLUMN domain TEXT NOT NULL DEFAULT '';
+ALTER TABLE connections ADD COLUMN width INTEGER NOT NULL DEFAULT 1920;
+ALTER TABLE connections ADD COLUMN height INTEGER NOT NULL DEFAULT 1080;
+ALTER TABLE connections ADD COLUMN scale_factor INTEGER NOT NULL DEFAULT 100;
+ALTER TABLE connections ADD COLUMN dynamic_resolution INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE connections ADD COLUMN clipboard INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE connections ADD COLUMN last_used_at TEXT NULL;
+
+CREATE INDEX connections_last_used_idx ON connections(last_used_at DESC);
