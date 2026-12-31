@@ -68,6 +68,61 @@ pub fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+/// 轻量存活探测：仅验证后端命令通道可用，不触碰数据库与网络。
+#[tauri::command]
+pub fn health_check() -> &'static str {
+    "ok"
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectivityResult {
+    pub reachable: bool,
+    pub latency_ms: Option<f64>,
+    pub error: Option<String>,
+}
+
+/// 仅做 TCP 连接探测（5 秒超时），不发起 RDP 握手；不可达属于正常探测结果而非命令错误。
+#[tauri::command]
+pub async fn test_connection_connectivity(host: String, port: u16) -> CommandResult<ConnectivityResult> {
+    let host = host.trim();
+    if host.is_empty()
+        || host.len() > 253
+        || host.chars().any(|c| c.is_whitespace() || c == '/' || c == '\\' || c == '\0')
+        || port == 0
+    {
+        return Err(CommandError::new("主机地址或端口无效".into()));
+    }
+    let target = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    let started = std::time::Instant::now();
+    let attempt = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::net::TcpStream::connect(&target),
+    )
+    .await;
+    Ok(match attempt {
+        Ok(Ok(_stream)) => ConnectivityResult {
+            reachable: true,
+            latency_ms: Some(started.elapsed().as_secs_f64() * 1000.0),
+            error: None,
+        },
+        Ok(Err(error)) => ConnectivityResult {
+            reachable: false,
+            latency_ms: None,
+            error: Some(error.to_string()),
+        },
+        Err(_) => ConnectivityResult {
+            reachable: false,
+            latency_ms: None,
+            error: Some("连接超时（5 秒）".into()),
+        },
+    })
+}
+
 #[tauri::command]
 pub async fn list_connections(state: State<'_, DesktopState>) -> CommandResult<Vec<Connection>> {
     state.store.list().await.map_err(Into::into)
@@ -635,15 +690,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        reveal_main_window(app);
-                    }
-                })
-                .build(),
-        );
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build());
     let exit_state: Arc<Mutex<Option<GeometryState>>> = Arc::new(Mutex::new(None));
     let exit_state_in_setup = Arc::clone(&exit_state);
 
@@ -682,13 +729,25 @@ pub fn run() {
                     Err(error) => tracing::warn!(%error, "failed to query legacy keyring passwords"),
                 }
             });
-            if let Err(error) = app.global_shortcut().register("alt+m") {
+            if let Err(error) = app.global_shortcut().on_shortcut("alt+m", |handle, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    reveal_main_window(handle);
+                }
+            }) {
                 tracing::warn!(%error, "Alt+M is unavailable; continuing without the global shortcut");
             }
+            crate::quick_search::setup_quick_search_shortcut(
+                app,
+                crate::quick_search::QuickSearchShortcutState::load(&config_dir),
+            );
             tracing::info!(database = %directory.join("crablink.db").display(), "desktop RDP store initialized");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            health_check,
+            test_connection_connectivity,
+            crate::backup::export_connections_backup,
+            crate::backup::import_connections_backup,
             list_connections,
             get_connection,
             create_connection,
@@ -711,6 +770,11 @@ pub fn run() {
             crate::updater::install_update,
             crate::tray::hide_main_window_to_tray,
             crate::tray::quit_app,
+            crate::quick_search::get_quick_search_shortcut,
+            crate::quick_search::set_quick_search_shortcut,
+            crate::quick_search::open_quick_search_window,
+            crate::quick_search::notify_quick_search_shown,
+            crate::quick_search::open_connection_in_main_window,
         ])
         .build(tauri::generate_context!())
         .expect("error while building CrabLink desktop");
@@ -861,6 +925,22 @@ mod tests {
         .unwrap();
         assert_eq!(after_release, prewarm_label);
         assert_eq!(app.webview_windows().len(), count_after_prewarm);
+    }
+
+    #[tokio::test]
+    async fn connectivity_probe_reports_reachable_and_unreachable() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let reachable = test_connection_connectivity("127.0.0.1".into(), port).await.unwrap();
+        assert!(reachable.reachable);
+        assert!(reachable.latency_ms.is_some());
+        drop(listener);
+
+        let closed = test_connection_connectivity("127.0.0.1".into(), port).await.unwrap();
+        assert!(!closed.reachable);
+        assert!(closed.error.is_some());
+        assert!(test_connection_connectivity("bad host".into(), 3389).await.is_err());
+        assert!(test_connection_connectivity("127.0.0.1".into(), 0).await.is_err());
     }
 
     #[test]

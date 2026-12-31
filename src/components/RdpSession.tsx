@@ -1,5 +1,5 @@
 import { Popover } from '@base-ui/react/popover';
-import { CameraIcon, ExternalLinkIcon, LockIcon, MaximizeIcon, MonitorIcon, PanelTopIcon, RefreshCwIcon, SendIcon, SignalIcon, SquareIcon } from 'lucide-react';
+import { CameraIcon, ClipboardCopyIcon, ExternalLinkIcon, LockIcon, MaximizeIcon, MonitorIcon, PanelTopIcon, RefreshCwIcon, SendIcon, SignalIcon, SquareIcon } from 'lucide-react';
 import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -13,6 +13,8 @@ import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { notify } from '@/lib/notify';
+import { loadDesktopSettings } from '@/lib/settings';
+import { captureThumbnail, removeThumbnail, setThumbnail } from '@/lib/thumbnails';
 import { desktopApi, errorMessage, type Connection, type LocalSession } from '../api';
 import { encodeInput } from '../rdp/protocol';
 import RdpCanvas, { type RdpCanvasHandle, type ScaleMode } from './RdpCanvas';
@@ -36,6 +38,7 @@ export default function RdpSession({
   reconnectNonce,
   onSessionIdChange,
   onPhaseChange,
+  tabKey,
 }: {
   connection: Connection;
   visible: boolean;
@@ -48,6 +51,8 @@ export default function RdpSession({
   reconnectNonce?: number;
   onSessionIdChange?: (sessionId: string) => void;
   onPhaseChange?: (connected: boolean) => void;
+  /** 会话标签 key，用于标签悬停缩略图。 */
+  tabKey?: string;
 }) {
   const socketRef = useRef<WebSocket | null>(null);
   const ticketRef = useRef<LocalSession | null>(null);
@@ -74,6 +79,10 @@ export default function RdpSession({
   const [clipboard, setClipboard] = useState(connection.clipboard);
   const [stats, setStats] = useState({ fps: 0, mbps: 0, rtt: 0, connectMs: 0 });
   const [panelOpen, setPanelOpen] = useState(false);
+  const [appVersion, setAppVersion] = useState('');
+  const manualDisconnectRef = useRef(false);
+  const autoReconnectAttemptsRef = useRef(0);
+  const autoReconnectTimerRef = useRef<number | null>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const triggerWrapRef = useRef<HTMLDivElement>(null);
   const [buttonPos, setButtonPos] = useState<{ x: number; y: number } | null>(null);
@@ -149,7 +158,14 @@ export default function RdpSession({
   };
 
   const connectStartedAt = useRef<number | null>(null);
+  const clearAutoReconnect = useCallback(() => {
+    if (autoReconnectTimerRef.current !== null) {
+      window.clearTimeout(autoReconnectTimerRef.current);
+      autoReconnectTimerRef.current = null;
+    }
+  }, []);
   const updatePhase = useCallback((next: Phase) => {
+    if (next === 'connected') autoReconnectAttemptsRef.current = 0;
     if (next === 'connecting' && phaseRef.current !== 'reconnecting') connectStartedAt.current = Date.now();
     phaseRef.current = next;
     setPhase(next);
@@ -166,6 +182,28 @@ export default function RdpSession({
     socket.send(data);
     return true;
   }, []);
+
+  const connectRef = useRef<() => void>(() => undefined);
+
+  // 意外断线（非手动断开、非证书拒绝、非跨窗口接管）时按用户策略做有限次自动重连。
+  const tryScheduleAutoReconnect = useCallback((): boolean => {
+    if (manualDisconnectRef.current || unmountedRef.current) return false;
+    const config = loadDesktopSettings();
+    if (!config.autoReconnect) return false;
+    if (!connection.has_password && !sessionPassword.current) return false;
+    if (autoReconnectAttemptsRef.current >= config.reconnectAttempts) {
+      if (config.reconnectAttempts > 0) notify.warning(`自动重连 ${config.reconnectAttempts} 次仍未成功，已停止重试`);
+      return false;
+    }
+    autoReconnectAttemptsRef.current += 1;
+    updatePhase('reconnecting');
+    notify.info(`连接已断开，${config.reconnectIntervalSeconds} 秒后自动重连（第 ${autoReconnectAttemptsRef.current}/${config.reconnectAttempts} 次）`);
+    autoReconnectTimerRef.current = window.setTimeout(() => {
+      autoReconnectTimerRef.current = null;
+      if (!unmountedRef.current) void connectRef.current();
+    }, config.reconnectIntervalSeconds * 1000);
+    return true;
+  }, [connection.has_password, updatePhase]);
 
   const wireSocket = useCallback((ticket: LocalSession, start?: { password: string }) => {
     ticketRef.current = ticket;
@@ -243,13 +281,16 @@ export default function RdpSession({
         }, 1500);
         return;
       }
-      if (!['closed', 'error', 'ready'].includes(phaseRef.current)) updatePhase('closed');
+      if (!['closed', 'error', 'ready'].includes(phaseRef.current)) {
+        if (tryScheduleAutoReconnect()) return;
+        updatePhase('closed');
+      }
     };
     socket.onerror = () => {
       if (socketRef.current === socket && phaseRef.current === 'connecting') setError('无法建立本地安全会话通道');
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clipboard, connection, send, updatePhase]);
+  }, [clipboard, connection, send, updatePhase, tryScheduleAutoReconnect]);
 
   const attachExisting = useCallback(async (sessionId: string) => {
     if (!sessionId) return;
@@ -272,6 +313,8 @@ export default function RdpSession({
   const connect = useCallback(async () => {
     const transientPassword = password || sessionPassword.current;
     if (!connection.has_password && !transientPassword) { notify.warning('请输入本次 RDP 密码'); return; }
+    manualDisconnectRef.current = false;
+    clearAutoReconnect();
     if (reclaimTimerRef.current !== null) { window.clearTimeout(reclaimTimerRef.current); reclaimTimerRef.current = null; }
     const previousTicket = ticketRef.current;
     ticketRef.current = null;
@@ -294,7 +337,8 @@ export default function RdpSession({
       setError(errorMessage(cause));
       updatePhase('error');
     }
-  }, [connection, password, updatePhase, wireSocket]);
+  }, [connection, password, updatePhase, wireSocket, clearAutoReconnect]);
+  connectRef.current = connect;
 
   const autoAttempted = useRef(false);
   useEffect(() => {
@@ -319,6 +363,8 @@ export default function RdpSession({
   }, [reconnectNonce, connect]);
 
   const disconnect = useCallback(() => {
+    manualDisconnectRef.current = true;
+    clearAutoReconnect();
     send(JSON.stringify({ type: 'close' }));
     canvasRef.current?.release();
     socketRef.current?.close();
@@ -327,10 +373,11 @@ export default function RdpSession({
     if (id) void desktopApi.stopRdp(id).catch(() => undefined);
     ticketRef.current = null;
     updatePhase('closed');
-  }, [send, updatePhase]);
+  }, [send, updatePhase, clearAutoReconnect]);
 
   useEffect(() => () => {
     unmountedRef.current = true;
+    clearAutoReconnect();
     if (reclaimTimerRef.current !== null) window.clearTimeout(reclaimTimerRef.current);
     socketRef.current?.close();
     // Do NOT stop the backend RDP session on unmount: tab removal either performs
@@ -347,6 +394,46 @@ export default function RdpSession({
     }, 1000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    desktopApi.getAppVersion().then((value) => { if (active) setAppVersion(value); }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  // 标签悬停缩略图：每 8 秒保存一帧压缩预览，标签关闭时清理。
+  useEffect(() => {
+    if (!tabKey) return;
+    const capture = async () => {
+      if (phaseRef.current !== 'connected') return;
+      const dataUrl = await captureThumbnail(() => canvasRef.current?.snapshot() ?? Promise.resolve(null));
+      if (dataUrl) setThumbnail(tabKey, dataUrl);
+    };
+    void capture();
+    const timer = window.setInterval(() => { void capture(); }, 8000);
+    return () => { window.clearInterval(timer); removeThumbnail(tabKey); };
+  }, [tabKey]);
+
+  const copyDiagnostics = async () => {
+    const lines = [
+      'CrabLink 诊断信息',
+      `版本: ${appVersion ? `v${appVersion}` : '未知'}`,
+      `连接: ${connection.name}（${connection.host}:${connection.port}）`,
+      `账号: ${connection.username || '未填写'}`,
+      `阶段: ${phaseLabel(phase)}${stats.connectMs ? ` · 接入耗时 ${(stats.connectMs / 1000).toFixed(1)} s` : ''}`,
+      `错误: ${error || '无'}`,
+      `分辨率: ${resolution.width ? `${resolution.width} × ${resolution.height}` : '未知'}`,
+      `帧率: ${stats.fps} FPS · 带宽: ${stats.mbps.toFixed(1)} Mbps · 延迟: ${stats.rtt ? `${stats.rtt} ms` : '未上报'}`,
+      `缩放: ${mode} · 动态分辨率: ${autoResize ? '开' : '关'} · 剪贴板: ${clipboard ? '开' : '关'}`,
+      `时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      notify.success('诊断信息已复制到剪贴板');
+    } catch {
+      notify.error('无法写入本地剪贴板');
+    }
+  };
 
   const answerCertificate = (accept: boolean) => {
     if (!certificate) return;
@@ -505,6 +592,9 @@ export default function RdpSession({
                     </div>
                   </div>
                   <p className="mt-2.5 flex items-center gap-1 text-[10px] text-muted-foreground"><LockIcon className="size-3" />本地回环通道 · 配置不上传{stats.connectMs ? ` · 接入耗时 ${(stats.connectMs / 1000).toFixed(1)} s` : ''}</p>
+                  <Button variant="ghost" size="xs" className="mt-1.5 w-full justify-start text-muted-foreground" aria-label="复制诊断信息" onClick={() => void copyDiagnostics()}>
+                    <ClipboardCopyIcon data-icon="inline-start" />复制诊断信息（排障用）
+                  </Button>
                 </Popover.Popup>
               </Popover.Positioner>
             </Popover.Portal>

@@ -51,7 +51,7 @@ describe('ImportDataDialog 1Remote import', () => {
       />,
     );
 
-    expect(screen.getByRole('dialog')).toHaveTextContent('数据导入');
+    expect(screen.getByRole('dialog')).toHaveTextContent('数据导入与备份');
     expect(screen.getByText('从 1Remote 导入')).toBeVisible();
     await user.click(screen.getByRole('button', { name: '读取预览' }));
 

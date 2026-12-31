@@ -204,6 +204,8 @@ const RdpCanvas = forwardRef<RdpCanvasHandle, Props>(function RdpCanvas({ active
         onChange={(event) => { event.currentTarget.value = ''; }}
         onKeyDown={(event) => {
           if (!active || event.nativeEvent.isComposing) return;
+          // 本地快捷键（新建/关闭/切换标签）不转发到远端，交给窗口级处理器。
+          if ((event.ctrlKey || event.metaKey) && ['KeyT', 'KeyW', 'Tab'].includes(event.code)) return;
           event.preventDefault();
           const unicode = shouldUseUnicode(event.key, event.ctrlKey, event.altKey, event.metaKey);
           unicodeKeys.current.set(event.code, unicode);

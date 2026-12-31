@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
 import { notify } from '@/lib/notify';
+import { applyThemeClass, loadThemeMode, systemPrefersDark } from '@/lib/theme';
 import { currentNativeWindow, revealDetachedWindowAfterMount } from '../nativeWindow';
 import { AdoptHandoffCoordinator } from '../adoptHandoff';
 import {
@@ -105,10 +106,34 @@ export default function DetachedSessionWindow({ id, initialSessionId, tearoff = 
   }, [tabs.length, closeWindow]);
 
   useEffect(() => {
-    const dark = localStorage.getItem('crablink-desktop-theme') !== 'light';
-    document.body.setAttribute('theme-mode', dark ? 'dark' : 'light');
-    document.documentElement.classList.toggle('dark', dark);
+    const mode = loadThemeMode();
+    applyThemeClass(mode === 'system' ? systemPrefersDark() : mode === 'dark');
+    if (mode !== 'system' || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const listener = (event: MediaQueryListEvent) => applyThemeClass(event.matches);
+    media.addEventListener('change', listener);
+    return () => media.removeEventListener('change', listener);
   }, []);
+  // 独立窗口快捷键：Ctrl+W 关闭当前标签，Ctrl+Tab / Ctrl+Shift+Tab 循环切换。
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === 'w') {
+        event.preventDefault();
+        if (activeKeyRef.current) closeTab(activeKeyRef.current, true);
+      } else if (event.key === 'Tab' && tabsRef.current.length > 1) {
+        event.preventDefault();
+        const tabs = tabsRef.current;
+        const index = tabs.findIndex((tab) => tab.key === activeKeyRef.current);
+        const direction = event.shiftKey ? -1 : 1;
+        const next = tabs[(index + direction + tabs.length) % tabs.length] ?? tabs[0];
+        setActiveKey(next.key);
+      }
+    };
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, [closeTab]);
   useEffect(() => revealDetachedWindowAfterMount(tearoff), [tearoff]);
 
   useEffect(() => {
@@ -419,6 +444,7 @@ export default function DetachedSessionWindow({ id, initialSessionId, tearoff = 
             {tabs.map((tab) => !tab.preview && tab.connection ? (
               <RdpSession
                 key={tab.key}
+                tabKey={tab.key}
                 connection={tab.connection}
                 visible={tab.key === activeTab?.key}
                 autoStart={tab.connection.has_password}

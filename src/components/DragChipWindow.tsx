@@ -7,6 +7,7 @@ import {
   onAdoptSessionRequested,
 } from '../nativeDocking';
 import { currentNativeWindow } from '../nativeWindow';
+import { applyThemeClass, loadThemeMode, systemPrefersDark } from '@/lib/theme';
 import DetachedSessionWindow from './DetachedSessionWindow';
 
 interface AdoptedSession {
@@ -34,9 +35,8 @@ export default function DragChipWindow() {
   const winLabelRef = useRef(currentNativeWindow()?.label ?? '');
 
   useLayoutEffect(() => {
-    const dark = localStorage.getItem('crablink-desktop-theme') !== 'light';
-    document.body.setAttribute('theme-mode', dark ? 'dark' : 'light');
-    document.documentElement.classList.toggle('dark', dark);
+    const mode = loadThemeMode();
+    applyThemeClass(mode === 'system' ? systemPrefersDark() : mode === 'dark');
   }, []);
 
   useEffect(() => {

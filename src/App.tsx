@@ -1,4 +1,4 @@
-import { ChevronDownIcon, DownloadIcon, InfoIcon, MonitorIcon, MoonIcon, PlusIcon, RefreshCwIcon, SearchIcon, SettingsIcon, SunIcon, XIcon } from 'lucide-react';
+import { ChevronDownIcon, DownloadIcon, InfoIcon, MonitorIcon, MoonIcon, PlusIcon, RefreshCwIcon, SearchIcon, SettingsIcon, SunIcon, TagsIcon, XIcon, ZapIcon } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
@@ -8,12 +8,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Input } from '@/components/ui/input';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { listenSafe } from '@/lib/appEvents';
 import { notify } from '@/lib/notify';
 import { toggleThemeWithTransition } from '@/lib/themeTransition';
+import { applyThemeClass, loadThemeMode, persistThemeMode, resolveDark, useSystemDark, type ThemeMode } from '@/lib/theme';
 import { loadDesktopSettings, matchesSelectedTags, saveDesktopSettings, type DesktopSettings } from '@/lib/settings';
 import { addTagToList, mapWithConcurrency, removeTagFromList, renameInPinnedList, renameTagInList, validateSingleTag } from '@/lib/tagBatch';
 import { desktopApi, errorMessage, toConnectionInput, type Connection, type UpdateInfo, type UpdateProgress } from './api';
@@ -33,6 +34,7 @@ import WindowFrame from './components/WindowFrame';
 const RdpSession = lazy(() => import('./components/RdpSession'));
 const DetachedSessionWindow = lazy(() => import('./components/DetachedSessionWindow'));
 const DragChipWindow = lazy(() => import('./components/DragChipWindow'));
+const QuickSearchWindow = lazy(() => import('./components/QuickSearchWindow'));
 
 interface SessionTab { key: string; connection: Connection; autoStart?: boolean; sessionId?: string; connected?: boolean; reconnectNonce?: number }
 
@@ -42,6 +44,14 @@ export default function App() {
   const initialSessionId = params.get('sessionId') ?? undefined;
   const tearoff = params.get('tearoff') === '1';
   const chipPool = params.get('chipPool') === '1';
+  const quickSearch = params.get('quickSearch') === '1';
+  if (quickSearch) {
+    return (
+      <Suspense fallback={<div className="size-full bg-background" />}>
+        <QuickSearchWindow />
+      </Suspense>
+    );
+  }
   if (chipPool) {
     return (
       <Suspense fallback={<div className="size-full bg-background" />}>
@@ -91,7 +101,10 @@ function ConnectionManager() {
   const [sessions, setSessions] = useState<SessionTab[]>([]);
   const [activeSession, setActiveSession] = useState('');
   const [view, setView] = useState<'connections' | 'sessions'>('connections');
-  const [dark, setDark] = useState(() => localStorage.getItem('crablink-desktop-theme') !== 'light');
+  const [themeMode, setThemeMode] = useState<ThemeMode>(loadThemeMode);
+  const systemDark = useSystemDark();
+  const dark = resolveDark(themeMode, systemDark);
+  const [backendHealthy, setBackendHealthy] = useState<boolean | null>(null);
   const [dropHover, setDropHover] = useState(false);
   const connectionsRef = useRef(connections);
   const sessionsRef = useRef(sessions);
@@ -163,19 +176,49 @@ function ConnectionManager() {
     };
   }, []);
   useEffect(() => {
-    document.body.setAttribute('theme-mode', dark ? 'dark' : 'light');
-    document.documentElement.classList.toggle('dark', dark);
-    localStorage.setItem('crablink-desktop-theme', dark ? 'dark' : 'light');
-  }, [dark]);
+    applyThemeClass(dark);
+    persistThemeMode(themeMode);
+  }, [dark, themeMode]);
+  // 后端健康检查：轻量 invoke 轮询，失败仅影响状态栏展示，不打扰用户。
+  useEffect(() => {
+    let disposed = false;
+    const probe = () => {
+      desktopApi.healthCheck()
+        .then((value) => { if (!disposed) setBackendHealthy(value === 'ok'); })
+        .catch(() => { if (!disposed) setBackendHealthy(false); });
+    };
+    probe();
+    const timer = window.setInterval(probe, 30000);
+    return () => { disposed = true; window.clearInterval(timer); };
+  }, []);
   useEffect(() => { saveDesktopSettings(settings); }, [settings]);
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && view === 'connections' && !editor && !settingsOpen && !importDataOpen) {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === 'k' && view === 'connections' && !editor && !settingsOpen && !importDataOpen) {
         event.preventDefault();
         document.getElementById('desktop-search')?.focus();
-      } else if ((event.ctrlKey || event.metaKey) && event.key === ',' && view === 'connections' && !editor) {
+      } else if (event.key === ',' && view === 'connections' && !editor) {
         event.preventDefault();
         setSettingsOpen((open) => !open);
+      } else if (key === 't' && !editor && !settingsOpen && !importDataOpen) {
+        // Ctrl+T：新建连接配置。
+        event.preventDefault();
+        setDuplicate(false);
+        setEditor('new');
+      } else if (key === 'w' && !editor && !settingsOpen && sessionsRef.current.length > 0) {
+        // Ctrl+W：仅关闭当前会话标签，不用于退出程序。
+        event.preventDefault();
+        if (view === 'sessions' && activeSessionRef.current) closeSessionRef.current?.(activeSessionRef.current, true);
+      } else if (event.key === 'Tab' && !editor && !settingsOpen && !importDataOpen && sessionsRef.current.length > 1) {
+        event.preventDefault();
+        const tabs = sessionsRef.current;
+        const index = tabs.findIndex((item) => item.key === activeSessionRef.current);
+        const direction = event.shiftKey ? -1 : 1;
+        const next = tabs[(index + direction + tabs.length) % tabs.length] ?? tabs[0];
+        setActiveSession(next.key);
+        setView('sessions');
       }
     };
     window.addEventListener('keydown', listener);
@@ -251,11 +294,19 @@ function ConnectionManager() {
     return options;
   }, [availableTags, settings.selectedTags]);
 
-  const selectTagValue = settings.selectedTags[0] ?? 'all';
+  // 下拉筛选器多选：任一标签命中即显示（OR）；固定标签点击仍为单选替换。
+  const toggleDropdownTag = useCallback((tagName: string) => {
+    setSettings((current) => ({
+      ...current,
+      selectedTags: current.selectedTags.includes(tagName)
+        ? current.selectedTags.filter((item) => item !== tagName)
+        : [...current.selectedTags, tagName],
+    }));
+  }, []);
 
   const filtered = useMemo(() => connections.filter((item) => {
     const query = search.toLowerCase().trim();
-    const matchesSearch = !query || [item.name, item.host, `${item.host}:${item.port}`, String(item.port), item.username, ...item.tags]
+    const matchesSearch = !query || [item.name, item.host, `${item.host}:${item.port}`, String(item.port), item.username, item.description, ...item.tags]
       .some((value) => value.toLowerCase().includes(query));
     const matchesTag = matchesSelectedTags(item.tags, settings.selectedTags);
     return matchesSearch && matchesTag;
@@ -373,6 +424,7 @@ function ConnectionManager() {
   }, [updateSettings]);
 
   const closeRequestHandlerRef = useRef<() => void>(() => undefined);
+  const openMainConnectionRef = useRef<(connection: Connection) => void>(() => undefined);
   closeRequestHandlerRef.current = () => {
     if (closeBusyRef.current) return;
     const action = settingsRef.current.closeAction;
@@ -403,6 +455,12 @@ function ConnectionManager() {
     }).then(track);
     void listenSafe<unknown>('crablink:close-requested', () => {
       closeRequestHandlerRef.current();
+    }).then(track);
+    void listenSafe<string>('crablink:open-main-connection', (connectionId) => {
+      if (!connectionId || disposed) return;
+      void desktopApi.get(connectionId)
+        .then((connection) => { if (!disposed) openMainConnectionRef.current(connection); })
+        .catch(() => { if (!disposed) notify.error('该连接已不存在'); });
     }).then(track);
 
     return () => { disposed = true; cleanups.forEach((cleanup) => cleanup()); };
@@ -468,6 +526,7 @@ function ConnectionManager() {
   const openMainConnection = useCallback((connection: Connection) => {
     openSession(connection, true);
   }, [openSession]);
+  openMainConnectionRef.current = openMainConnection;
 
   const openDefaultConnection = useCallback((connection: Connection) => {
     if (settings.defaultOpenDetached) openSharedSessionConnection(connection);
@@ -738,6 +797,7 @@ function ConnectionManager() {
               {sessions.map((session) => (
                 <RdpSession
                   key={session.key}
+                  tabKey={session.key}
                   connection={session.connection}
                   visible={view === 'sessions' && activeSession === session.key}
                   autoStart={session.autoStart}
@@ -764,26 +824,51 @@ function ConnectionManager() {
                 <div className="mr-2 flex items-baseline gap-2 whitespace-nowrap max-[1050px]:hidden"><strong className="text-sm font-semibold">连接列表</strong><span className="text-xs tabular-nums text-muted-foreground">{filtered.length} / {connections.length}</span></div>
                 <InputGroup className="min-w-44 max-w-md flex-1">
                   <InputGroupAddon align="inline-start"><SearchIcon /></InputGroupAddon>
-                  <InputGroupInput id="desktop-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索名称、主机、端口、账号或标签" />
-                  {search && (
-                    <InputGroupAddon align="inline-end">
+                  <InputGroupInput id="desktop-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索名称、主机、端口、账号、标签或备注" />
+                  <InputGroupAddon align="inline-end">
+                    {search && (
                       <InputGroupButton aria-label="清除搜索" onClick={() => setSearch('')}><XIcon /></InputGroupButton>
-                    </InputGroupAddon>
-                  )}
+                    )}
+                    <InputGroupButton
+                      aria-label="快速搜索小窗"
+                      title="打开快速连接搜索小窗（可在设置中配置全局快捷键）"
+                      onClick={() => { void desktopApi.openQuickSearchWindow().catch((error) => notify.error(errorMessage(error))); }}
+                    >
+                      <ZapIcon />
+                    </InputGroupButton>
+                  </InputGroupAddon>
                 </InputGroup>
-                <Select items={tagItems} value={selectTagValue} onValueChange={(value) => {
-                  if (!value) return;
-                  setSelectedTagList(value === 'all' ? [] : [value]);
-                }}>
-                  <SelectTrigger className="w-36 shrink-0" aria-label="标签筛选">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent alignItemWithTrigger={false}>
-                    <SelectGroup>
-                      {tagItems.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
+                <Popover>
+                  <PopoverTrigger
+                    render={(
+                      <Button variant="outline" className="w-36 shrink-0" aria-label="标签筛选" title="可多选，任一标签命中即显示；固定标签栏仍为单选">
+                        <TagsIcon data-icon="inline-start" />
+                        <span className="min-w-0 flex-1 truncate text-left">
+                          {settings.selectedTags.length === 0 ? '全部标签' : settings.selectedTags.length === 1 ? settings.selectedTags[0] : `已选 ${settings.selectedTags.length} 项`}
+                        </span>
+                        <ChevronDownIcon data-icon="inline-end" />
+                      </Button>
+                    )}
+                  />
+                  <PopoverContent align="start" className="w-56 gap-1 p-2">
+                    <div className="max-h-56 overflow-y-auto">
+                      {tagItems.filter((item) => item.value !== 'all').map((item) => (
+                        <label key={item.value} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-accent">
+                          <Checkbox
+                            checked={settings.selectedTags.includes(item.value)}
+                            onCheckedChange={() => toggleDropdownTag(item.value)}
+                            aria-label={`筛选标签 ${item.value}`}
+                          />
+                          <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                        </label>
+                      ))}
+                      {tagItems.length <= 1 && <p className="px-2 py-3 text-center text-xs text-muted-foreground">暂无可用标签</p>}
+                    </div>
+                    {settings.selectedTags.length > 0 && (
+                      <Button variant="ghost" size="xs" className="w-full" aria-label="清除多选筛选" onClick={() => setSelectedTagList([])}>清除筛选</Button>
+                    )}
+                  </PopoverContent>
+                </Popover>
                 <DropdownMenu>
                   <DropdownMenuTrigger
                     render={(
@@ -796,8 +881,8 @@ function ConnectionManager() {
                     <DropdownMenuItem aria-label="偏好设置" onClick={() => setSettingsOpen(true)}>
                       <SettingsIcon />偏好设置
                     </DropdownMenuItem>
-                    <DropdownMenuItem aria-label="数据导入" onClick={() => setImportDataOpen(true)}>
-                      <DownloadIcon />数据导入
+                    <DropdownMenuItem aria-label="导入与备份" onClick={() => setImportDataOpen(true)}>
+                      <DownloadIcon />导入与备份
                     </DropdownMenuItem>
                     <DropdownMenuItem aria-label="检查更新" onClick={() => void runUpdateCheck()}>
                       <RefreshCwIcon />检查更新
@@ -809,7 +894,7 @@ function ConnectionManager() {
                   </DropdownMenuContent>
                 </DropdownMenu>
                 <Tooltip>
-                  <TooltipTrigger render={<Button variant="outline" size="icon" className="shrink-0" aria-label={dark ? '切换亮色主题' : '切换暗色主题'} onClick={(event) => toggleThemeWithTransition(event, !dark, setDark)}>{dark ? <SunIcon /> : <MoonIcon />}</Button>} />
+                  <TooltipTrigger render={<Button variant="outline" size="icon" className="shrink-0" aria-label={dark ? '切换亮色主题' : '切换暗色主题'} title={themeMode === 'system' ? '当前跟随系统主题，点击切换为固定模式' : undefined} onClick={(event) => { const nextDark = !dark; toggleThemeWithTransition(event, nextDark, () => setThemeMode(nextDark ? 'dark' : 'light')); }}>{dark ? <SunIcon /> : <MoonIcon />}</Button>} />
                   <TooltipContent>{dark ? '切换亮色主题' : '切换暗色主题'}</TooltipContent>
                 </Tooltip>
                 <Button className="shrink-0" onClick={() => openEditor()}><PlusIcon data-icon="inline-start" />新建连接</Button>
@@ -840,6 +925,7 @@ function ConnectionManager() {
                 totalCount={connections.length}
                 loading={loading}
                 filterKey={`${search}|${settings.selectedTags.join('')}`}
+                searchQuery={search}
                 pinnedTags={settings.pinnedTags}
                 availableTags={availableTags}
                 onOpen={openDefaultConnection}
@@ -856,9 +942,20 @@ function ConnectionManager() {
                 onBatchOpen={handleBatchOpen}
                 onBatchDelete={setDeleteTargets}
                 onBatchUpdateTags={handleBatchUpdateTags}
+                onCreateConnection={() => openEditor()}
+                onImportData={() => setImportDataOpen(true)}
               />
             )}
-            <footer className="flex h-8 shrink-0 items-center justify-between gap-4 border-t bg-muted/50 px-4 text-xs text-muted-foreground"><span className="flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />本地服务正常</span><span className="flex items-center gap-1.5"><MonitorIcon className="size-3" />双击行快速连接 · 双击名称/标签列可直接修改 · 右键标签单独管理 · 左侧勾选批量操作</span></footer>
+            <footer className="flex h-8 shrink-0 items-center justify-between gap-4 border-t bg-muted/50 px-4 text-xs text-muted-foreground">
+              <span className="flex items-center gap-3">
+                <span className="flex items-center gap-1.5" data-testid="backend-health" data-healthy={backendHealthy === null ? 'unknown' : backendHealthy ? 'true' : 'false'}>
+                  <span className={`size-1.5 rounded-full ${backendHealthy === false ? 'bg-red-500' : backendHealthy === null ? 'bg-muted-foreground/50' : 'bg-emerald-500'}`} aria-hidden="true" />
+                  {backendHealthy === false ? '本地服务异常' : backendHealthy === null ? '正在检测本地服务' : '本地服务正常'}
+                </span>
+                {sessions.length > 0 && <span className="flex items-center gap-1 tabular-nums" title="已连接会话 / 打开的会话标签"><MonitorIcon className="size-3" />已连接 {sessions.filter((item) => item.connected).length} / {sessions.length} 个会话</span>}
+              </span>
+              <span className="flex items-center gap-1.5"><MonitorIcon className="size-3" />双击行快速连接 · 双击名称/标签列可直接修改 · Ctrl+T 新建 · Ctrl+Tab 切换会话</span>
+            </footer>
           </section>
         )}
         {editor && (
@@ -876,7 +973,7 @@ function ConnectionManager() {
             }}
           />
         )}
-        <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} settings={settings} onUpdate={updateSettings} />
+        <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} settings={settings} onUpdate={updateSettings} themeMode={themeMode} onThemeModeChange={setThemeMode} />
         <ImportDataDialog open={importDataOpen} onOpenChange={setImportDataOpen} onImported={() => { void load(); }} />
         <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
         <UpdateDialog

@@ -125,7 +125,25 @@ export interface OneRemoteImportResult {
   created: Connection[];
 }
 
+export interface ConnectivityResult {
+  reachable: boolean;
+  latencyMs: number | null;
+  error: string | null;
+}
+
+export interface BackupImportResult {
+  imported: number;
+  skipped: string[];
+  failed: Array<{ name: string; reason: string }>;
+}
+
 export const desktopApi = {
+  healthCheck: () => invoke<string>('health_check'),
+  testConnectivity: (host: string, port: number) => visualPreview
+    ? Promise.resolve<ConnectivityResult>({ reachable: true, latencyMs: 12.3, error: null })
+    : invoke<ConnectivityResult>('test_connection_connectivity', { host, port }),
+  exportBackup: () => invoke<string | null>('export_connections_backup'),
+  importBackup: () => invoke<BackupImportResult | null>('import_connections_backup'),
   list: () => visualPreview ? Promise.resolve(previewConnections.map((item) => ({ ...item }))) : invoke<Connection[]>('list_connections'),
   get: (id: string) => visualPreview
     ? Promise.resolve(previewConnections.find((item) => item.id === id)).then((item) => { if (!item) throw new Error('预览连接不存在'); return { ...item }; })
@@ -200,6 +218,17 @@ export const desktopApi = {
   installUpdate: () => invoke<void>('install_update'),
   hideMainWindowToTray: () => invoke<void>('hide_main_window_to_tray'),
   quitApp: () => invoke<void>('quit_app'),
+  getQuickSearchShortcut: (): Promise<string | null> => {
+    if (!('__TAURI_INTERNALS__' in window)) return Promise.resolve(null);
+    return invoke<string | null>('get_quick_search_shortcut');
+  },
+  setQuickSearchShortcut: (shortcut: string | null): Promise<string | null> => {
+    if (!('__TAURI_INTERNALS__' in window)) return Promise.resolve(shortcut?.trim() || null);
+    return invoke<string | null>('set_quick_search_shortcut', { shortcut: shortcut?.trim() || null });
+  },
+  openQuickSearchWindow: () => invoke<void>('open_quick_search_window'),
+  notifyQuickSearchShown: () => invoke<void>('notify_quick_search_shown'),
+  openConnectionInMainWindow: (id: string) => invoke<void>('open_connection_in_main_window', { id }),
 };
 
 export interface UpdateAutoCheckConfig {

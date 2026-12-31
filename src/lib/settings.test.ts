@@ -16,12 +16,19 @@ describe('desktop settings and tag helpers', () => {
 
   it('persists settings and falls back safely on corrupt storage', () => {
     expect(loadDesktopSettings()).toEqual(DEFAULT_DESKTOP_SETTINGS);
-    saveDesktopSettings({ defaultOpenDetached: true, rememberTagFilter: false, selectedTags: ['生产'], pinnedTags: ['生产', '办公'], closeAction: 'tray' });
-    expect(loadDesktopSettings()).toEqual({ defaultOpenDetached: true, rememberTagFilter: false, selectedTags: ['生产'], pinnedTags: ['生产', '办公'], closeAction: 'tray' });
+    saveDesktopSettings({ ...DEFAULT_DESKTOP_SETTINGS, defaultOpenDetached: true, rememberTagFilter: false, selectedTags: ['生产'], pinnedTags: ['生产', '办公'], closeAction: 'tray' });
+    expect(loadDesktopSettings()).toEqual({ ...DEFAULT_DESKTOP_SETTINGS, defaultOpenDetached: true, rememberTagFilter: false, selectedTags: ['生产'], pinnedTags: ['生产', '办公'], closeAction: 'tray' });
 
-    // 固定标签单选：旧存储多选自动截断为 1 项，非法 closeAction 回退为 ask。
+    // 下拉筛选器多选完整保留，非法 closeAction 回退为 ask。
     localStorage.setItem(DESKTOP_SETTINGS_KEY, JSON.stringify({ selectedTags: ['生产', '办公'], closeAction: 'invalid' }));
-    expect(loadDesktopSettings()).toEqual({ ...DEFAULT_DESKTOP_SETTINGS, selectedTags: ['生产'] });
+    expect(loadDesktopSettings()).toEqual({ ...DEFAULT_DESKTOP_SETTINGS, selectedTags: ['生产', '办公'] });
+
+    // 自动重连策略：缺省走默认值，非法数值回退到可选档。
+    localStorage.setItem(DESKTOP_SETTINGS_KEY, JSON.stringify({ autoReconnect: false, reconnectAttempts: 7, reconnectIntervalSeconds: 10 }));
+    const reconnectSettings = loadDesktopSettings();
+    expect(reconnectSettings.autoReconnect).toBe(false);
+    expect(reconnectSettings.reconnectAttempts).toBe(3);
+    expect(reconnectSettings.reconnectIntervalSeconds).toBe(10);
 
     localStorage.setItem(DESKTOP_SETTINGS_KEY, '{broken-json');
     expect(loadDesktopSettings()).toEqual(DEFAULT_DESKTOP_SETTINGS);
@@ -44,10 +51,11 @@ describe('desktop settings and tag helpers', () => {
     expect(mergeTagDraft(Array.from({ length: 20 }, (_, i) => `t${i}`), 'extra').error).toBeTruthy();
   });
 
-  it('matches selected tags (single-select safe)', () => {
+  it('matches selected tags with multi-select OR semantics', () => {
     expect(matchesSelectedTags(['生产', '财务'], [])).toBe(true);
     expect(matchesSelectedTags(['生产', '财务'], ['生产', '财务'])).toBe(true);
-    expect(matchesSelectedTags(['生产'], ['生产', '财务'])).toBe(false);
+    expect(matchesSelectedTags(['生产'], ['生产', '财务'])).toBe(true);
+    expect(matchesSelectedTags(['办公'], ['生产', '财务'])).toBe(false);
   });
 
   it('builds update payloads that keep saved passwords untouched', () => {

@@ -5,12 +5,18 @@ export interface DesktopSettings {
   defaultOpenDetached: boolean;
   /** 重启应用后恢复上次选中的标签筛选条件。 */
   rememberTagFilter: boolean;
-  /** 当前选中的筛选标签（固定标签单选，最多保留 1 项）。 */
+  /** 当前选中的筛选标签（固定标签点击为单选，下拉筛选器支持多选，多选为任一匹配）。 */
   selectedTags: string[];
   /** 固定在顶部快捷筛选栏的标签。 */
   pinnedTags: string[];
   /** 关闭主窗口时的默认行为：每次询问 / 最小化到托盘 / 直接退出。 */
   closeAction: CloseWindowAction;
+  /** 意外断线后是否自动重连。 */
+  autoReconnect: boolean;
+  /** 自动重连的最大尝试次数。 */
+  reconnectAttempts: number;
+  /** 每次自动重连之间的间隔（秒）。 */
+  reconnectIntervalSeconds: number;
 }
 
 export const DESKTOP_SETTINGS_KEY = 'crablink-desktop:settings';
@@ -21,7 +27,13 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   selectedTags: [],
   pinnedTags: [],
   closeAction: 'ask',
+  autoReconnect: true,
+  reconnectAttempts: 3,
+  reconnectIntervalSeconds: 5,
 };
+
+const RECONNECT_ATTEMPT_OPTIONS = [1, 3, 5, 10];
+const RECONNECT_INTERVAL_OPTIONS = [3, 5, 10, 15];
 
 export function sanitizeTagList(value: unknown, maxCount = 50): string[] {
   if (!Array.isArray(value)) return [];
@@ -45,9 +57,12 @@ export function loadDesktopSettings(): DesktopSettings {
     return {
       defaultOpenDetached: parsed.defaultOpenDetached !== false,
       rememberTagFilter: parsed.rememberTagFilter !== false,
-      selectedTags: sanitizeTagList(parsed.selectedTags).slice(0, 1),
+      selectedTags: sanitizeTagList(parsed.selectedTags),
       pinnedTags: sanitizeTagList(parsed.pinnedTags, 50),
       closeAction: sanitizeCloseAction(parsed.closeAction),
+      autoReconnect: parsed.autoReconnect !== false,
+      reconnectAttempts: sanitizeNumericOption(parsed.reconnectAttempts, RECONNECT_ATTEMPT_OPTIONS, 3),
+      reconnectIntervalSeconds: sanitizeNumericOption(parsed.reconnectIntervalSeconds, RECONNECT_INTERVAL_OPTIONS, 5),
     };
   } catch {
     return { ...DEFAULT_DESKTOP_SETTINGS };
@@ -58,9 +73,13 @@ export function sanitizeCloseAction(value: unknown): CloseWindowAction {
   return value === 'tray' || value === 'exit' ? value : 'ask';
 }
 
+function sanitizeNumericOption(value: unknown, options: number[], fallback: number): number {
+  return typeof value === 'number' && options.includes(value) ? value : fallback;
+}
+
 export function saveDesktopSettings(settings: DesktopSettings): void {
   try {
-    localStorage.setItem(DESKTOP_SETTINGS_KEY, JSON.stringify({ ...settings, selectedTags: settings.selectedTags.slice(0, 1) }));
+    localStorage.setItem(DESKTOP_SETTINGS_KEY, JSON.stringify(settings));
   } catch {
     // localStorage 不可用时仅保留内存态，不阻断主流程。
   }
@@ -86,7 +105,7 @@ export function mergeTagDraft(currentTags: string[], draft: string): { tags: str
   return { tags: merged };
 }
 
-/** 标签筛选：固定标签为单选（selectedTags 至多一项），保留数组类型以兼容旧存储。 */
+/** 标签筛选：未选择时全部通过；多选时为任一匹配（OR），固定标签点击只产生单选。 */
 export function matchesSelectedTags(itemTags: string[], selectedTags: string[]): boolean {
-  return selectedTags.every((tag) => itemTags.includes(tag));
+  return selectedTags.length === 0 || selectedTags.some((tag) => itemTags.includes(tag));
 }

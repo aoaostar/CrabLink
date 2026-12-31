@@ -1,11 +1,11 @@
-import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, CopyIcon, ExternalLinkIcon, FilterIcon, MonitorIcon, PencilIcon, PinIcon, PinOffIcon, PlusIcon, SearchXIcon, ServerIcon, TagsIcon, TextCursorInputIcon, Trash2Icon } from 'lucide-react';
+import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, FilterIcon, MonitorIcon, NetworkIcon, PencilIcon, PinIcon, PinOffIcon, PlusIcon, SearchXIcon, ServerIcon, TagsIcon, TextCursorInputIcon, Trash2Icon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardFooter } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ContextMenu, ContextMenuCheckboxItem, ContextMenuContent, ContextMenuGroup, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from '@/components/ui/context-menu';
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Input } from '@/components/ui/input';
 import { Pagination, PaginationContent, PaginationEllipsis, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '@/components/ui/pagination';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -14,8 +14,24 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
-import type { Connection } from '../api';
+import { mapWithConcurrency } from '@/lib/tagBatch';
+import { desktopApi, errorMessage, type Connection } from '../api';
 import { InlineNameEditor, InlineTagEditor } from './InlineCellEditors';
+
+/** 在单元格文本中高亮第一处搜索命中。 */
+function Highlight({ text, query }: { text: string; query: string }) {
+  const q = query.trim().toLowerCase();
+  if (!q) return <>{text}</>;
+  const index = text.toLowerCase().indexOf(q);
+  if (index < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, index)}
+      <mark className="rounded-xs bg-amber-200/70 text-inherit dark:bg-amber-400/30">{text.slice(index, index + q.length)}</mark>
+      {text.slice(index + q.length)}
+    </>
+  );
+}
 
 type SortField = 'name' | 'host' | 'last_used_at';
 type SortDirection = 'asc' | 'desc';
@@ -27,6 +43,8 @@ interface ConnectionTableProps {
   totalCount: number;
   loading: boolean;
   filterKey: string;
+  /** 当前搜索词，用于结果高亮。 */
+  searchQuery: string;
   pinnedTags: string[];
   availableTags: string[];
   onOpen: (connection: Connection) => void;
@@ -43,6 +61,8 @@ interface ConnectionTableProps {
   onBatchOpen: (connections: Connection[]) => void;
   onBatchDelete: (connections: Connection[]) => void;
   onBatchUpdateTags: (connections: Connection[], mode: 'add' | 'remove', tag: string) => Promise<void> | void;
+  onCreateConnection: () => void;
+  onImportData: () => void;
 }
 
 const PAGE_SIZE_ITEMS = [
@@ -309,11 +329,42 @@ function BatchTagButton({
   );
 }
 
+type ConnectivityProbeState =
+  | { status: 'testing' }
+  | { status: 'ok'; latencyMs: number | null }
+  | { status: 'fail'; error: string };
+
+function ConnectivityBadge({ state }: { state: ConnectivityProbeState }) {
+  if (state.status === 'testing') {
+    return <Badge variant="secondary" className="gap-1" aria-label="连通性探测中"><Spinner className="size-3" />探测中</Badge>;
+  }
+  if (state.status === 'ok') {
+    const latency = state.latencyMs !== null && Number.isFinite(state.latencyMs) ? `${Math.round(state.latencyMs)} ms` : '—';
+    return (
+      <Badge
+        variant="outline"
+        className="border-emerald-500/40 text-emerald-700 dark:text-emerald-400"
+        title={`TCP 端口可达，延迟约 ${latency}`}
+        aria-label={`可达 ${latency}`}
+      >
+        <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+        可达 · {latency}
+      </Badge>
+    );
+  }
+  return (
+    <Badge variant="destructive" title={`不可达原因：${state.error}`} aria-label={`不可达：${state.error}`}>
+      不可达
+    </Badge>
+  );
+}
+
 export default function ConnectionTable({
   filtered,
   totalCount,
   loading,
   filterKey,
+  searchQuery,
   pinnedTags,
   availableTags,
   onOpen,
@@ -330,6 +381,8 @@ export default function ConnectionTable({
   onBatchOpen,
   onBatchDelete,
   onBatchUpdateTags,
+  onCreateConnection,
+  onImportData,
 }: ConnectionTableProps) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(12);
@@ -341,6 +394,39 @@ export default function ConnectionTable({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [lastSelectedIndex, setLastSelectedIndex] = useState<number | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
+  const [connectivity, setConnectivity] = useState<Record<string, ConnectivityProbeState>>({});
+  const [batchTesting, setBatchTesting] = useState(false);
+
+  // TCP 连通性探测：不发起 RDP 握手；结果以主机地址旁标签呈现，不弹通知。
+  const probeConnectivity = async (connection: Connection) => {
+    setConnectivity((current) => ({ ...current, [connection.id]: { status: 'testing' } }));
+    let next: ConnectivityProbeState;
+    try {
+      const result = await desktopApi.testConnectivity(connection.host, connection.port);
+      next = result.reachable
+        ? { status: 'ok', latencyMs: result.latencyMs }
+        : { status: 'fail', error: result.error ?? '未知原因' };
+    } catch (error) {
+      next = { status: 'fail', error: errorMessage(error) };
+    }
+    setConnectivity((current) => ({ ...current, [connection.id]: next }));
+  };
+
+  const runConnectivityTest = async (connection: Connection) => {
+    if (connectivity[connection.id]?.status === 'testing') return;
+    await probeConnectivity(connection);
+  };
+
+  // 批量测试连通性：限流并发探测所选连接，逐行更新标签，不发通知。
+  const runBatchConnectivityTest = async () => {
+    if (batchTesting || selectedConnections.length === 0) return;
+    setBatchTesting(true);
+    try {
+      await mapWithConcurrency(selectedConnections, 8, (item) => probeConnectivity(item));
+    } finally {
+      setBatchTesting(false);
+    }
+  };
 
   useEffect(() => { setPage(1); }, [filterKey, pageSize]);
   useEffect(() => {
@@ -477,6 +563,17 @@ export default function ConnectionTable({
           >
             <MonitorIcon data-icon="inline-start" />批量连接
           </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            aria-label="批量测试连通性"
+            disabled={batchBusy || batchTesting}
+            onClick={() => void runBatchConnectivityTest()}
+          >
+            {batchTesting ? <Spinner /> : <NetworkIcon data-icon="inline-start" />}
+            {batchTesting ? '正在测试…' : '测试连通性'}
+          </Button>
           <BatchTagButton mode="add" selectedConnections={selectedConnections} busy={batchBusy} onApply={runBatchTags} />
           <BatchTagButton mode="remove" selectedConnections={selectedConnections} busy={batchBusy} onApply={runBatchTags} />
           <Button
@@ -556,8 +653,14 @@ export default function ConnectionTable({
                     <EmptyHeader>
                       <EmptyMedia variant="icon">{totalCount ? <SearchXIcon /> : <ServerIcon />}</EmptyMedia>
                       <EmptyTitle>{totalCount ? '没有匹配的连接' : '暂无 RDP 连接'}</EmptyTitle>
-                      <EmptyDescription>{totalCount ? '请调整搜索或筛选条件。' : '点击右上角“新建连接”添加第一台设备。'}</EmptyDescription>
+                      <EmptyDescription>{totalCount ? '请调整搜索或筛选条件。' : '添加第一台设备，或直接从 1Remote 导入已有配置。'}</EmptyDescription>
                     </EmptyHeader>
+                    {!totalCount && (
+                      <EmptyContent className="flex-row justify-center gap-2">
+                        <Button size="sm" onClick={onCreateConnection}><PlusIcon data-icon="inline-start" />新建连接</Button>
+                        <Button size="sm" variant="outline" onClick={onImportData}><DownloadIcon data-icon="inline-start" />导入与备份</Button>
+                      </EmptyContent>
+                    )}
                   </Empty>
                 </TableCell>
               </TableRow>
@@ -601,8 +704,11 @@ export default function ConnectionTable({
                         <div className="flex min-w-0 items-center gap-2">
                           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><MonitorIcon className="size-4" /></span>
                           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <strong className="truncate text-sm font-medium text-foreground" title={connection.name}>{connection.name}</strong>
+                            <strong className="truncate text-sm font-medium text-foreground" title={connection.name}><Highlight text={connection.name} query={searchQuery} /></strong>
                             <span className="text-xs text-muted-foreground">RDP · {connection.dynamic_resolution ? '动态分辨率' : '固定分辨率'}</span>
+                            {connection.description && (
+                              <span className="truncate text-[11px] text-muted-foreground/80" title={connection.description}><Highlight text={connection.description} query={searchQuery} /></span>
+                            )}
                           </div>
                           <Button
                             type="button"
@@ -619,12 +725,15 @@ export default function ConnectionTable({
                       )}
                     </TableCell>
                     <TableCell>
-                      <div className="flex min-w-0 items-baseline font-mono text-xs" title={`${connection.host}:${connection.port}`}>
-                        <span className="truncate text-foreground">{connection.host}</span>
-                        <span className="shrink-0 text-muted-foreground">:{connection.port}</span>
+                      <div className="flex min-w-0 flex-col items-start gap-1">
+                        <div className="flex min-w-0 items-baseline font-mono text-xs" title={`${connection.host}:${connection.port}`}>
+                          <span className="truncate text-foreground"><Highlight text={connection.host} query={searchQuery} /></span>
+                          <span className="shrink-0 text-muted-foreground">:{connection.port}</span>
+                        </div>
+                        {connectivity[connection.id] && <ConnectivityBadge state={connectivity[connection.id]} />}
                       </div>
                     </TableCell>
-                    <TableCell><span className="block truncate text-muted-foreground" title={connection.username}>{connection.username}</span></TableCell>
+                    <TableCell><span className="block truncate text-muted-foreground" title={connection.username}><Highlight text={connection.username} query={searchQuery} /></span></TableCell>
                     <TableCell
                       className="whitespace-normal"
                       onDoubleClick={(event) => { event.stopPropagation(); startTagEdit(connection); }}
@@ -688,6 +797,9 @@ export default function ConnectionTable({
                     <ContextMenuGroup>
                       <ContextMenuItem onClick={() => onOpenMain(connection)}><MonitorIcon />在主窗口连接</ContextMenuItem>
                       <ContextMenuItem onClick={() => onDetach(connection)}><ExternalLinkIcon />独立窗口</ContextMenuItem>
+                      <ContextMenuItem disabled={connectivity[connection.id]?.status === 'testing'} aria-label={`测试连通性 ${connection.name}`} onClick={() => void runConnectivityTest(connection)}>
+                        <NetworkIcon />{connectivity[connection.id]?.status === 'testing' ? '正在探测…' : '测试连通性'}
+                      </ContextMenuItem>
                     </ContextMenuGroup>
                     <ContextMenuSeparator />
                     <ContextMenuGroup>

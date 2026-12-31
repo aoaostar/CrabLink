@@ -1,4 +1,6 @@
-export const THEME_STORAGE_KEY = 'crablink-desktop-theme';
+import { applyThemeClass, persistThemeMode } from './theme';
+
+export { THEME_STORAGE_KEY } from './theme';
 export const THEME_TRANSITION_DURATION = 450;
 
 interface ViewTransitionLike {
@@ -16,11 +18,10 @@ type DocumentWithViewTransition = Document & {
   startViewTransition?: (update: () => void | Promise<void>) => ViewTransitionLike;
 };
 
-/** Applies the theme to both selectors used by Tailwind and persists it. */
+/** Applies the theme to both selectors used by Tailwind and persists an explicit light/dark choice. */
 export function applyThemeToDom(dark: boolean): void {
-  document.body.setAttribute('theme-mode', dark ? 'dark' : 'light');
-  document.documentElement.classList.toggle('dark', dark);
-  localStorage.setItem(THEME_STORAGE_KEY, dark ? 'dark' : 'light');
+  applyThemeClass(dark);
+  persistThemeMode(dark ? 'dark' : 'light');
 }
 
 function prefersReducedMotion(): boolean {

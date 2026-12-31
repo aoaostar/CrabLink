@@ -12,6 +12,7 @@ pub const TRAY_MENU_EVENT: &str = "crablink:tray-menu";
 pub const CLOSE_REQUESTED_EVENT: &str = "crablink:close-requested";
 
 pub const TRAY_MENU_SHOW: &str = "tray-show";
+pub const TRAY_MENU_QUICK_SEARCH: &str = "tray-quick-search";
 pub const TRAY_MENU_CHECK_UPDATE: &str = "tray-check-update";
 pub const TRAY_MENU_ABOUT: &str = "tray-about";
 pub const TRAY_MENU_QUIT: &str = "tray-quit";
@@ -52,11 +53,12 @@ pub fn quit_app(app: AppHandle) {
 
 pub fn setup_tray(app: &App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, TRAY_MENU_SHOW, "显示主窗口", true, None::<&str>)?;
+    let quick_search = MenuItem::with_id(app, TRAY_MENU_QUICK_SEARCH, "快速搜索连接", true, None::<&str>)?;
     let check_update = MenuItem::with_id(app, TRAY_MENU_CHECK_UPDATE, "检查更新", true, None::<&str>)?;
     let about = MenuItem::with_id(app, TRAY_MENU_ABOUT, "关于 CrabLink", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, TRAY_MENU_QUIT, "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &check_update, &about, &separator, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &quick_search, &check_update, &about, &separator, &quit])?;
 
     let mut builder = TrayIconBuilder::with_id("crablink-tray")
         .menu(&menu)
@@ -64,6 +66,14 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
         .tooltip("CrabLink")
         .on_menu_event(|app, event| match event.id.as_ref() {
             TRAY_MENU_SHOW => reveal_main_window(app),
+            TRAY_MENU_QUICK_SEARCH => {
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if let Err(error) = crate::quick_search::show_quick_search_window(&handle) {
+                        tracing::warn!(%error, "failed to open quick search from tray");
+                    }
+                });
+            }
             TRAY_MENU_CHECK_UPDATE => {
                 reveal_main_window(app);
                 let _ = app.emit(TRAY_MENU_EVENT, "check-update");

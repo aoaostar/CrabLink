@@ -104,7 +104,8 @@ describe('desktop workspace sessions', () => {
 
   it('filters by tag instead of group or favorite and deletes through the alert dialog', async () => {
     const tagged: Connection = { ...connection, id: 'connection-prod', name: '生产服务器', tags: ['生产'] };
-    vi.spyOn(desktopApi, 'list').mockResolvedValue([connection, tagged]);
+    const office: Connection = { ...connection, id: 'connection-office', name: '办公服务器', tags: ['办公'] };
+    vi.spyOn(desktopApi, 'list').mockResolvedValue([connection, tagged, office]);
     const remove = vi.spyOn(desktopApi, 'remove').mockResolvedValue(undefined);
     const user = userEvent.setup();
     render(<App />);
@@ -113,14 +114,21 @@ describe('desktop workspace sessions', () => {
     expect(screen.getByRole('button', { name: '打开 生产服务器' })).toBeVisible();
     expect(screen.queryByRole('button', { name: /收藏/ })).toBeNull();
 
-    await user.click(screen.getByRole('combobox', { name: '标签筛选' }));
-    await user.click(await screen.findByRole('option', { name: '生产' }));
+    // 多选筛选：先单选「生产」，再追加「办公」，任一命中即显示。
+    await user.click(screen.getByRole('button', { name: '标签筛选' }));
+    await user.click(await screen.findByRole('checkbox', { name: '筛选标签 生产' }));
     expect(screen.queryByRole('button', { name: '打开 测试服务器' })).toBeNull();
     expect(screen.getByRole('button', { name: '打开 生产服务器' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '打开 办公服务器' })).toBeNull();
 
-    await user.click(screen.getByRole('combobox', { name: '标签筛选' }));
-    await user.click(await screen.findByRole('option', { name: '全部标签' }));
+    await user.click(screen.getByRole('checkbox', { name: '筛选标签 办公' }));
+    expect(screen.getByRole('button', { name: '打开 生产服务器' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '打开 办公服务器' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '打开 测试服务器' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: '清除多选筛选' }));
     expect(await screen.findByRole('button', { name: '打开 测试服务器' })).toBeVisible();
+    await user.keyboard('{Escape}');
 
     await user.pointer({ keys: '[MouseRight]', target: screen.getByText('测试服务器') });
     await user.click(await screen.findByRole('menuitem', { name: '删除' }));
@@ -128,6 +136,38 @@ describe('desktop workspace sessions', () => {
     await user.click(screen.getByRole('button', { name: '删除' }));
     await waitFor(() => expect(remove).toHaveBeenCalledWith('connection-1'));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
+  it('supports Ctrl+T to create a connection and Ctrl+Tab / Ctrl+W to manage session tabs', async () => {
+    localStorage.setItem(DESKTOP_SETTINGS_KEY, JSON.stringify({ defaultOpenDetached: false }));
+    const second: Connection = { ...connection, id: 'connection-2', name: '办公终端' };
+    vi.spyOn(desktopApi, 'list').mockResolvedValue([connection, second]);
+    vi.spyOn(desktopApi, 'prepareRdp').mockReturnValue(new Promise(() => undefined));
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Ctrl+T 打开新建连接编辑器，Esc 关闭。
+    await user.keyboard('{Control>}t{/Control}');
+    expect(await screen.findByText('新建 RDP 连接')).toBeVisible();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByText('新建 RDP 连接')).toBeNull());
+
+    await user.click(await screen.findByRole('button', { name: '打开 测试服务器' }));
+    await user.click(screen.getByRole('button', { name: '连接列表' }));
+    await user.click(screen.getByRole('button', { name: '打开 办公终端' }));
+    expect(await screen.findByRole('button', { name: '关闭 办公终端' })).toBeVisible();
+
+    const activeTabLabel = () => document.querySelector('[data-tab-key].bg-background')?.textContent;
+    await waitFor(() => expect(activeTabLabel()).toContain('办公终端'));
+    await user.keyboard('{Control>}{Tab}{/Control}');
+    await waitFor(() => expect(activeTabLabel()).toContain('测试服务器'));
+    await user.keyboard('{Control>}{Tab}{/Control}');
+    await waitFor(() => expect(activeTabLabel()).toContain('办公终端'));
+
+    // Ctrl+W 只关闭当前会话标签。
+    await user.keyboard('{Control>}w{/Control}');
+    await waitFor(() => expect(screen.queryByRole('button', { name: '关闭 办公终端' })).toBeNull());
+    expect(screen.getByRole('button', { name: '关闭 测试服务器' })).toBeVisible();
   });
 
   it('keeps one integrated tab bar and opens new sessions from the plus menu', async () => {
@@ -350,7 +390,7 @@ describe('desktop workspace sessions', () => {
     expect(checkUpdate).toHaveBeenCalledTimes(1);
   });
 
-  it('opens 数据导入 dialog from top-level settings menu item alongside 偏好设置', async () => {
+  it('opens 导入与备份 dialog from top-level settings menu item alongside 偏好设置', async () => {
     const listSpy = vi.spyOn(desktopApi, 'list').mockResolvedValue([connection]);
     vi.spyOn(desktopApi, 'previewOneRemote').mockResolvedValue({
       path: 'C:\\1Remote.db',
@@ -364,17 +404,33 @@ describe('desktop workspace sessions', () => {
 
     await user.click(await screen.findByRole('button', { name: '设置' }));
     const menuLabels = (await screen.findAllByRole('menuitem')).map((el) => el.getAttribute('aria-label'));
-    expect(menuLabels.slice(0, 2)).toEqual(['偏好设置', '数据导入']);
+    expect(menuLabels.slice(0, 2)).toEqual(['偏好设置', '导入与备份']);
+    expect(screen.queryByRole('menuitem', { name: '导出备份' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: '导入备份' })).toBeNull();
 
-    await user.click(screen.getByRole('menuitem', { name: '数据导入' }));
+    await user.click(screen.getByRole('menuitem', { name: '导入与备份' }));
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent('数据导入');
+    expect(dialog).toHaveTextContent('数据导入与备份');
     expect(screen.queryByLabelText('默认在独立窗口打开连接')).toBeNull();
 
     await user.click(screen.getByRole('button', { name: '读取预览' }));
     await user.click(await screen.findByRole('button', { name: '导入所选 (1)' }));
     await waitFor(() => expect(desktopApi.importOneRemote).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(listSpy.mock.calls.length).toBeGreaterThanOrEqual(2));
+
+    // 合并后的弹窗内可切换到导入备份与导出备份页签
+    await user.click(screen.getByRole('tab', { name: '导出备份' }));
+    const exportMock = vi.spyOn(desktopApi, 'exportBackup').mockResolvedValue('C:\\backups\\crablink.json');
+    await user.click(await screen.findByRole('button', { name: '导出备份文件…' }));
+    expect(await screen.findByText('C:\\backups\\crablink.json')).toBeVisible();
+    expect(exportMock).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('tab', { name: '导入备份' }));
+    const importBackupMock = vi.spyOn(desktopApi, 'importBackup').mockResolvedValue({ imported: 2, skipped: ['同名机'], failed: [] });
+    await user.click(await screen.findByRole('button', { name: '选择备份文件并导入…' }));
+    expect(await screen.findByText(/新增 2 个连接，跳过同名 1 个，失败 0 个/)).toBeVisible();
+    expect(importBackupMock).toHaveBeenCalledTimes(1);
+
     await user.click(screen.getByRole('button', { name: '关闭' }));
   });
 

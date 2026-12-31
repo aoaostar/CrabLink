@@ -1,6 +1,7 @@
 import { Popover } from '@base-ui/react/popover';
-import { ExternalLinkIcon, LayersIcon, MonitorIcon, PanelTopIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, ServerIcon, XIcon } from 'lucide-react';
-import { useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { ExternalLinkIcon, LayersIcon, MonitorIcon, PanelRightCloseIcon, PanelTopIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, ServerIcon, SquareXIcon, XIcon } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
@@ -8,6 +9,7 @@ import { Separator } from '@/components/ui/separator';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { getThumbnail, useThumbnailVersion } from '@/lib/thumbnails';
 import { desktopApi, type Connection } from '../api';
 import { shouldSuppressTabClick, type PointerTabItem } from '../tabDrag';
 
@@ -75,6 +77,26 @@ export default function SessionTabBar({
   const [query, setQuery] = useState('');
   const [connections, setConnections] = useState<Connection[] | null>(null);
   const [loading, setLoading] = useState(false);
+  const [previewState, setPreviewState] = useState<{ key: string; x: number; y: number } | null>(null);
+  const previewTimerRef = useRef<number | null>(null);
+  useThumbnailVersion();
+
+  const hidePreview = () => {
+    if (previewTimerRef.current !== null) { window.clearTimeout(previewTimerRef.current); previewTimerRef.current = null; }
+    setPreviewState(null);
+  };
+  useEffect(() => () => { if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current); }, []);
+
+  const schedulePreview = (tab: SessionTabViewModel, anchor: HTMLDivElement) => {
+    if (tab.preview) return;
+    if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
+    previewTimerRef.current = window.setTimeout(() => {
+      previewTimerRef.current = null;
+      if (!getThumbnail(tab.key)) return;
+      const rect = anchor.getBoundingClientRect();
+      setPreviewState({ key: tab.key, x: Math.max(8, Math.min(rect.left, window.innerWidth - 336)), y: rect.bottom + 8 });
+    }, 400);
+  };
 
   useEffect(() => {
     if (!plusOpen || connections) return;
@@ -137,8 +159,13 @@ export default function SessionTabBar({
                     data-native-drag="false"
                     draggable={false}
                     onDragStart={(event) => event.preventDefault()}
-                    onPointerDown={(event) => onTabPointerDown(event as ReactPointerEvent<HTMLDivElement>, toPointerTabItem(tab))}
-                    onContextMenu={() => { onSelect(tab.key); }}
+                    onPointerDown={(event) => { hidePreview(); onTabPointerDown(event as ReactPointerEvent<HTMLDivElement>, toPointerTabItem(tab)); }}
+                    onPointerEnter={(event) => schedulePreview(tab, event.currentTarget)}
+                    onPointerLeave={hidePreview}
+                    onAuxClick={(event) => {
+                      if (event.button === 1 && !tab.preview) { event.preventDefault(); hidePreview(); onClose(tab.key); }
+                    }}
+                    onContextMenu={() => { hidePreview(); onSelect(tab.key); }}
                     title={`${tab.label}${tab.host ? ` · ${tab.host}` : ''}（点击切换；右键更多操作；拖动到桌面弹出）`}
                     className={cn(
                       'group flex h-7 min-w-24 max-w-56 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs select-none',
@@ -201,6 +228,21 @@ export default function SessionTabBar({
                 }}>
                   <LayersIcon />关闭其他标签
                 </ContextMenuItem>
+                <ContextMenuItem
+                  disabled={tabs.findIndex((item) => item.key === tab.key) >= tabs.length - 1}
+                  aria-label={`关闭右侧标签 ${tab.label}`}
+                  onClick={() => {
+                    const index = tabs.findIndex((item) => item.key === tab.key);
+                    for (const other of tabs.slice(index + 1)) onClose(other.key);
+                  }}
+                >
+                  <PanelRightCloseIcon />关闭右侧标签
+                </ContextMenuItem>
+                <ContextMenuItem aria-label={`关闭全部标签 ${tab.label}`} onClick={() => {
+                  for (const other of [...tabs]) onClose(other.key);
+                }}>
+                  <SquareXIcon />关闭全部标签
+                </ContextMenuItem>
                 <ContextMenuItem variant="destructive" aria-label={`关闭标签 ${tab.label}`} onClick={() => onClose(tab.key)}>
                   <XIcon />关闭标签
                 </ContextMenuItem>
@@ -256,6 +298,20 @@ export default function SessionTabBar({
           </Popover.Positioner>
         </Popover.Portal>
       </Popover.Root>
+
+      {previewState && createPortal(
+        <div
+          data-testid="tab-thumbnail-preview"
+          className="pointer-events-none fixed z-[100] w-80 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-xl"
+          style={{ left: previewState.x, top: previewState.y }}
+        >
+          <img src={getThumbnail(previewState.key)} alt="会话最新画面预览" className="block aspect-video w-full bg-black object-contain" />
+          <p className="border-t px-2.5 py-1.5 text-[11px] text-muted-foreground">
+            {tabs.find((item) => item.key === previewState.key)?.label ?? '会话'} · 最新画面预览
+          </p>
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }
