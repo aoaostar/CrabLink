@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 description = "CrabLink independent Tauri desktop application"
-license = "MIT"
+license = "AGPL-3.0-only"
 
 [lib]
 name = "crablink_desktop"

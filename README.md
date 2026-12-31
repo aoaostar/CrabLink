@@ -4,7 +4,7 @@
 
 把常用的办公电脑、服务器和家庭主机集中放在一起管理：打开软件点一下就能连接，支持多标签、独立窗口、标签分类、明暗双主题，连接信息和密码只保存在你自己的电脑上。
 
-![平台](https://img.shields.io/badge/平台-Windows%2010%20%2F%2011-blue) ![许可证](https://img.shields.io/badge/License-MIT-green)
+![平台](https://img.shields.io/badge/平台-Windows%2010%20%2F%2011-blue) ![许可证](https://img.shields.io/badge/License-AGPL--3.0-blue)
 
 ## 界面预览
 
@@ -63,4 +63,4 @@
 
 ## License
 
-[MIT](https://opensource.org/licenses/MIT) · Copyright © aoaostar
+[AGPL-3.0](LICENSE) · Copyright © aoaostar
