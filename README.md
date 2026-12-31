@@ -1,123 +1,86 @@
 # CrabLink
 
-轻量、专注的 **RDP 远程桌面客户端**，基于 Tauri 2、Rust、IronRDP 与 React 构建，面向 Windows 桌面。
+**简洁、好用的 Windows 远程桌面（RDP）连接管理工具。**
 
-## 核心特性
+把常用的办公电脑、服务器和家庭主机集中放在一起管理：打开软件点一下就能连接，支持多标签、独立窗口、标签分类、明暗双主题，连接信息和密码只保存在你自己的电脑上。
 
-- **原生 RDP 协议栈**：基于 IronRDP 在 Rust 进程中执行连接、认证与图形解码，支持 NLA/TLS 安全协商与证书指纹校验。
-- **高性能画面与输入**：本地二进制 WebSocket 脏矩形传输、自绘 Canvas 渲染、键鼠映射与动态分辨率/DPI 自适应（含远端分辨率重试对账）。
-- **多标签与独立窗口**：会话支持主窗口多标签、拖出为独立窗口以及跨窗口拖拽合并；迁移标签时 RDP 会话保持不断线，不重复建立远程连接。
-- **剪贴板与数据导入**：支持剪贴板文本同步、1Remote 连接数据导入预览与选择性导入。
-- **连接管理效率工具**：标签筛选与固定标签（单选筛选）、标签右键重命名/删除、连接右键菜单（重连/编辑/分窗/关闭）、多选与批量连接/批量标签/批量删除。
-- **窗口体验**：无边框窗口（双击空白最大化、置顶、全屏）、系统托盘与关闭行为可配置（最小化到托盘或退出）、全局唤起快捷键、自动恢复主窗口尺寸与位置。
-- **明暗主题切换**：shadcn 原生组件与 neutral 色板，支持基于 View Transitions API 的 Vben 风格明暗切换动画（亮色向外扩散、暗色反向收拢，自动兼容减少动态效果）。
-- **自动更新**：集成 `tauri-plugin-updater`，后台定期检查并支持安装版被动更新；同时提供 NSIS 安装版与单文件免安装绿色版。
-- **本地安全存储**：连接配置保存在本地 SQLite，密码经加密后入库并支持系统凭据保管，不下发到外部网页端。历史非 RDP 记录非破坏性兼容保留。
+![平台](https://img.shields.io/badge/平台-Windows%2010%20%2F%2011-blue) ![许可证](https://img.shields.io/badge/License-MIT-green)
 
-## 技术栈
+## 界面预览
 
-| 层 | 技术 |
-| --- | --- |
-| 桌面运行时 | Tauri 2（无边框窗口、托盘、全局快捷键、opener、dialog、updater） |
-| 后端与协议 | Rust（IronRDP、SQLx + SQLite、Axum 本地 WS 网关、Tokio、AES-GCM） |
-| 前端 UI | React 19、TypeScript、Vite 8、Tailwind CSS v4、shadcn（Base UI，preset `base-nova`）、lucide-react |
-| 测试 | Vitest、Testing Library（jsdom） |
+> 截图中使用的是示例数据；主机地址与登录账号均已做像素马赛克遮挡处理。
 
-## 目录结构
+### 主界面（明亮模式）
 
-```text
-CrabLink/
-├── .github/workflows/release.yml   # Windows 发版流水线（NSIS 安装版 + 绿色单文件版 + latest.json）
-├── src/                            # 前端源码（React + TypeScript）
-│   ├── components/                 # 业务组件与 shadcn ui 组件（ui/* 保持 CLI 上游原版）
-│   ├── lib/                        # 设置、主题过渡、通知、标签工具等纯逻辑模块
-│   ├── rdp/                        # 会话协议消息与键位映射
-│   ├── App.tsx                     # 主窗口连接管理与会话编排
-│   └── main.tsx                    # 应用入口
-├── src-tauri/                      # Rust 桌面端与协议实现
-│   ├── capabilities/               # Tauri 窗口与插件权限声明
-│   ├── icons/                      # 应用图标及图标源文件
-│   ├── migrations/                 # SQLite 数据库迁移
-│   ├── src/                        # 命令、存储、凭据加密、托盘、updater 与 RDP 网关
-│   ├── Cargo.toml
-│   └── tauri.conf.json
-├── index.html
-├── package.json
-├── pnpm-lock.yaml
-├── components.json                 # shadcn 配置
-├── tsconfig.json
-└── vite.config.ts
-```
+搜索、常用标签快捷筛选、批量选择一目了然，底部显示本地服务状态与常用操作提示。
 
-## 环境要求
+![CrabLink 主界面 - 明亮模式](docs/images/main-light.png)
 
-- Windows 10 / 11（已安装 Microsoft Edge WebView2 Runtime）
-- Node.js 24（见 `.nvmrc`）
-- pnpm `12.31.0`（由 `package.json` 的 `packageManager` 字段声明）
-- Rust stable（见 `src-tauri/rust-toolchain.toml`）
+### 主界面（深色模式）
 
-## 本地开发
+夜间办公更护眼，点击右上角月亮/太阳图标切换，支持平滑过渡动画。
 
-```bash
-# 安装前端依赖
-pnpm install --frozen-lockfile
+![CrabLink 主界面 - 深色模式](docs/images/main-dark.png)
 
-# 启动 Tauri 开发模式（前端 dev server 监听 http://127.0.0.1:5174）
-pnpm tauri dev
-```
+### 编辑连接
 
-其他常用命令：
+支持自定义端口、标签分类、保存密码（加密保存在本机）、复制已有连接以及自定义显示与分辨率选项。
 
-```bash
-pnpm test        # 运行前端单元测试（Vitest）
-pnpm typecheck   # TypeScript 类型检查
-pnpm build       # 类型检查并构建前端生产产物到 dist/
-```
+![编辑 RDP 连接](docs/images/connection-editor.png)
 
-## 构建与打包
+## 功能亮点
 
-**重要：桌面发布包必须通过 Tauri CLI 构建，不要直接裸跑 `cargo build --release`。** `tauri` 默认未开启 `custom-protocol` feature，裸跑 Cargo 得到的是 dev 模式二进制，会尝试加载 `http://127.0.0.1:5174` 而无法正常显示内嵌页面。
+- **专注远程桌面**：专为 Windows 远程桌面（RDP）打造，连接快、界面清爽，没有多余功能干扰。
+- **多标签与多窗口**：默认可以把多个连接放在同一个独立窗口的不同标签页里切换；右键「独立窗口」可单独弹出专属窗口，也可以按住标签拖出来或拖到别的窗口合并。
+- **会话切换不中断**：标签在主窗口与独立窗口之间拖动合并时，远程桌面保持连接，不会断开重连。
+- **画面清晰、自动适配**：支持高分屏显示；开启动态分辨率后，调整窗口大小会自动匹配远端的画面尺寸。
+- **标签分类与批量操作**：给连接贴上「生产环境」「办公」「家庭」等标签，常用标签可固定在顶部一键筛选；支持勾选多台后批量连接、批量添加/移除标签或批量删除。
+- **快捷搜索与直接修改**：顶部搜索框按名称、主机、端口、账号或标签快速过滤；双击名称或标签列即可直接修改；列宽也可以拖动调整。
+- **密码安全保存**：密码加密保存在本机，不会上传到任何服务器；编辑时还可以查看、复制或清除已保存的密码。
+- **方便导入旧配置**：支持从 **1Remote** 导入已有的 RDP 连接（可预览、勾选导入并提示名称冲突），换工具不用一条条重新录入。
+- **顺手的桌面体验**：无边框窗口支持置顶、全屏、双击空白处最大化；支持最小化到系统托盘、关闭主窗口行为自定义、后台自动检查更新，以及带圆形过渡动画的明暗主题切换。
 
-### NSIS 安装版（含自动更新产物）
+## 下载与安装
 
-```bash
-export TAURI_SIGNING_PRIVATE_KEY=/path/to/crablink-updater.key
-export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""   # 空密码则留空
-pnpm tauri build --bundles nsis
-```
+请前往 **[GitHub Releases](https://github.com/aoaostar/CrabLink/releases)** 下载最新版本。
 
-### 单文件免安装绿色版
+| 版本文件 | 适合人群 | 说明 |
+| --- | --- | --- |
+| `CrabLink_<版本号>_x64-setup.exe` | **大多数用户（推荐）** | 安装版。安装到系统开始菜单，后续新版本支持在软件内自动更新。 |
+| `CrabLink_<版本号>_x64-portable.exe` | 喜欢免安装的用户 | 单文件绿色版。下载后直接双击运行，不写开始菜单。 |
 
-```bash
-pnpm build
-pnpm exec tauri build --ci --no-bundle -c '{"build":{"beforeBuildCommand":""}}'
-```
+### 系统要求
 
-绿色版可执行文件位于 `src-tauri/target/release/crablink-desktop.exe`，前端资源已内嵌，无需外部 dev server。
+- Windows 10 或 Windows 11（64 位）。
+- 需要系统装有 Microsoft Edge WebView2 运行时（Windows 11 及新版 Windows 10 通常已预装）。
 
-## 自动更新与 GitHub Actions 发版
+> **关于 Windows 安全提示**：如果首次运行时 SmartScreen 弹出「Windows 已保护你的电脑」，请确认文件是从上方官方 Releases 页面下载的，点击「更多信息」→「仍要运行」即可。
 
-发版工作流位于 `.github/workflows/release.yml`，支持两种触发方式：
+## 快速上手
 
-1. 推送版本标签：`git tag v0.2.0 && git push origin v0.2.0`
-2. 在 GitHub Actions 页面手动运行 `Release` 工作流并填写版本号（不带 `v` 前缀）
+1. **添加连接**：点击右上角「新建连接」，填写连接名称、主机地址（IP 或域名）、RDP 端口（默认 `3389`）、登录账号和密码，按需添加标签后点击「保存连接」。
+2. **发起连接**：点击该行的「连接」按钮或双击这一行即可连接。默认会在一个共享的「独立会话窗口」中以多标签页打开，主窗口始终保留连接列表方便管理。
+3. **独立窗口与合并**：右键某一行选择「独立窗口」可为它单独弹一个窗口；「在主窗口连接」则在主窗口中打开。拖动窗口顶部的标签即可拆分或合并会话。
+4. **整理标签**：在标签上右键可以固定到顶部或按标签筛选；顶部「+」可新增固定标签。勾选左侧复选框还能进行批量连接或批量修改标签。
+5. **调整偏好**：点击右上角「设置」→「偏好设置」，可以调整「默认在独立窗口打开连接」「关闭主窗口时」「后台自动检查更新」等选项；「设置 → 检查更新」可随时手动检查新版本。
 
-发版前需在仓库 **Settings → Secrets and variables → Actions** 配置：
+## 数据与隐私
 
-| Secret | 说明 |
-| --- | --- |
-| `TAURI_SIGNING_PRIVATE_KEY` | updater 签名私钥内容（务必离线备份，丢失后已安装用户将无法通过签名校验自动升级） |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 私钥密码（生成时为空密码可留空） |
+- **纯本地存储**：所有连接配置和数据库文件都保存在你本机的应用数据目录（`%APPDATA%\com.crablink.desktop`）中。
+- **无云端账号**：CrabLink 不需要注册账号，不会把连接列表或密码同步到任何第三方服务器。
+- **卸载与迁移**：更换电脑前备份上述应用数据目录即可带走配置；卸载软件前如需清理本地配置，可手动删除该目录。
 
-单次发布会产出：
+## 常见问题
 
-- `CrabLink_<version>_x64-setup.exe`：NSIS 安装包（支持应用内自动更新）
-- `latest.json` 及 `.sig`：updater 元数据
-- `CrabLink_<version>_x64-portable.exe`：单文件免安装版
-- `sha256sums.txt`：SHA-256 校验清单
+**1. 提示连不上远程主机怎么办？**
+请先确认：对方电脑已开启「远程桌面」；你的电脑和它在同一网络或已连接 VPN/内网；防火墙放行了 RDP 端口（默认 3389）；账号密码正确（域账号可尝试 `域名\用户名` 格式）。
 
-> **更新源可见性提示**：updater 端点指向 `https://github.com/aoaostar/CrabLink/releases/latest/download/latest.json`。若仓库为私有状态，匿名客户端拉取 `latest.json` 会收到 404，应用内检查更新将无法发现新版本；需要启用自动更新时请确保仓库公开且已发布 Release。签名私钥切勿提交进仓库。
+**2. 点了关闭按钮，软件不见了但没退出？**
+可能设置了最小化到托盘。请看屏幕右下角任务栏托盘区（点击向上的小箭头展开），找到 CrabLink 图标，点击恢复窗口，或右键选择「退出」。也可以在「设置 → 偏好设置 → 关闭主窗口时」里改成每次询问或直接退出。
+
+**3. 软件内提示没有新版本，但 Releases 页面已经有新版了？**
+应用内更新依赖 GitHub Releases 上的更新信息；若网络访问 GitHub 不稳定或仓库为私有状态，直接到 [Releases 页面](https://github.com/aoaostar/CrabLink/releases) 下载最新安装版覆盖安装即可，覆盖安装不会删除已保存的连接。
 
 ## License
 
-MIT License · Copyright © aoaostar
+[MIT](https://opensource.org/licenses/MIT) · Copyright © aoaostar
